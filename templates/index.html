@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>高光谱图像解压反演</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f1923; color: #e0e6ed; min-height: 100vh; }
@@ -59,6 +60,11 @@
         .slider-group label { width: 24px; text-align: right; font-size: 0.8rem; color: #94a3b8; font-weight: 600; }
 
         .hidden { display: none; }
+
+        .spectrum-card canvas { width: 100% !important; height: 320px !important; }
+        .spectrum-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .spectrum-controls input[type="number"] { width: 80px; }
+        .spectrum-controls label { font-size: 0.85rem; color: #94a3b8; }
 
         @media (max-width: 768px) {
             .row, .preview-row, .metrics-row { flex-direction: column; }
@@ -135,6 +141,23 @@
         </div>
     </div>
 
+    <!-- 光谱曲线对比 -->
+    <div class="card hidden" id="spectrumCard">
+        <h2>光谱曲线对比 — 选择像素坐标</h2>
+        <div class="spectrum-controls" style="margin-bottom:10px;">
+            <label>X (列):</label>
+            <input type="number" id="specX" value="256" min="0" step="1">
+            <label>Y (行):</label>
+            <input type="number" id="specY" value="174" min="0" step="1">
+            <button class="btn btn-secondary" onclick="handleSpectrum()">查看光谱</button>
+            <span style="font-size:0.75rem;color:#64748b;">（也可点击下方 RGB 预览图选点）</span>
+        </div>
+        <div class="spectrum-card">
+            <canvas id="chart-spectrum"></canvas>
+        </div>
+        <div id="spectrumError" class="error hidden"></div>
+    </div>
+
     <!-- 步骤4: 对比原始数据 -->
     <div class="card hidden" id="compareCard">
         <h2>步骤 4 — 上传原始数据对比</h2>
@@ -158,6 +181,7 @@
     let currentFileId = null;
     let currentMeta = null;
     let maxBands = 79;
+    let spectrumChart = null;
 
     function updateMaxBands() {
         if (currentMeta) {
@@ -240,8 +264,10 @@
             s.textContent = `解压完成！重构形状: [${data.reconstructed_shape.join(', ')}]，值域: [${data.reconstructed_min}, ${data.reconstructed_max}]`;
             s.classList.remove('hidden');
 
-            // 自动预览
+            // 显示光谱卡片 + 自动预览
+            document.getElementById('spectrumCard').classList.remove('hidden');
             handlePreview();
+            handleSpectrum();
 
         } catch(e) {
             document.getElementById('decompressError').textContent = e.message;
@@ -335,6 +361,139 @@
             alert(e.message);
         }
     }
+
+    // ══════════════════════════════════════════════════════
+    //  光谱曲线
+    // ══════════════════════════════════════════════════════
+    async function handleSpectrum() {
+        if (!currentFileId) return;
+        let x = parseInt(document.getElementById('specX').value) || 0;
+        let y = parseInt(document.getElementById('specY').value) || 0;
+        document.getElementById('spectrumError').classList.add('hidden');
+
+        try {
+            let resp = await fetch('/spectrum', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({file_id: currentFileId, x: x, y: y})
+            });
+            let d = await resp.json();
+            if (d.error) throw new Error(d.error);
+            renderSpectrumChart(d);
+        } catch(e) {
+            document.getElementById('spectrumError').textContent = e.message;
+            document.getElementById('spectrumError').classList.remove('hidden');
+        }
+    }
+
+    function renderSpectrumChart(d) {
+        if (spectrumChart) { spectrumChart.destroy(); spectrumChart = null; }
+
+        var ctx = document.getElementById('chart-spectrum').getContext('2d');
+        var datasets = [];
+
+        // 重构光谱（绿色实线）
+        if (d.recon_spectrum && d.recon_bands) {
+            datasets.push({
+                label: '重构光谱',
+                data: d.recon_bands.map(function(b, i) { return {x: b, y: d.recon_spectrum[i]}; }),
+                borderColor: '#3fb950',
+                borderWidth: 2,
+                pointRadius: 0,
+                fill: false,
+                tension: 0.2,
+            });
+        }
+
+        // 压缩后数据散点（橙色方块）
+        if (d.comp_spectrum && d.comp_bands) {
+            datasets.push({
+                label: '压缩后 (' + d.comp_bands.length + ' 维)',
+                data: d.comp_bands.map(function(b, i) { return {x: b, y: d.comp_spectrum[i]}; }),
+                backgroundColor: '#f0883e',
+                borderColor: 'rgba(240,136,62,0.4)',
+                pointRadius: 5,
+                pointStyle: 'rectRounded',
+                showLine: false,
+                order: 1,
+            });
+        }
+
+        // 原始光谱（蓝色虚线 + 半透明填充）
+        if (d.orig_spectrum && d.orig_bands) {
+            datasets.push({
+                label: '原始光谱',
+                data: d.orig_bands.map(function(b, i) { return {x: b, y: d.orig_spectrum[i]}; }),
+                borderColor: '#58a6ff',
+                borderWidth: 2,
+                borderDash: [6, 3],
+                pointRadius: 0,
+                fill: { target: 'origin', above: 'rgba(88,166,255,0.10)' },
+                tension: 0.2,
+            });
+        }
+
+        spectrumChart = new Chart(ctx, {
+            type: 'line',
+            data: { datasets: datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                interaction: { mode: 'nearest', intersect: false },
+                plugins: {
+                    legend: { labels: { color: '#8b949e', font: {size: 11}, usePointStyle: true, pointStyleWidth: 8 } },
+                    tooltip: {
+                        callbacks: {
+                            title: function(items) { return '波段 ' + items[0].parsed.x; },
+                            label: function(item) { return item.dataset.label + ': ' + item.parsed.y.toFixed(4); }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        type: 'linear',
+                        title: { display: true, text: '波段序号', color: '#64748b' },
+                        ticks: { color: '#484f58' },
+                        grid: { color: 'rgba(48,54,61,0.4)' }
+                    },
+                    y: {
+                        title: { display: true, text: '光谱值', color: '#64748b' },
+                        ticks: { color: '#484f58' },
+                        grid: { color: 'rgba(48,54,61,0.4)' }
+                    }
+                }
+            }
+        });
+    }
+
+    // ── 点击预览图选像素 ──
+    ['compImg','reconImg','origImg'].forEach(function(id) {
+        var img = document.getElementById(id);
+        if (img) {
+            img.addEventListener('click', function(e) {
+                if (!currentMeta) return;
+                var rect = img.getBoundingClientRect();
+                var scaleX = img.naturalWidth / rect.width;
+                var scaleY = img.naturalHeight / rect.height;
+                var px = Math.floor((e.clientX - rect.left) * scaleX);
+                var py = Math.floor((e.clientY - rect.top) * scaleY);
+                // 预览图是压缩方向匹配：宽=W，高=H
+                if (id === 'compImg') {
+                    var compShape = currentMeta.compressed_data ? [currentMeta.compressed_bands, currentMeta.height, currentMeta.width] : [0,0,0];
+                    px = Math.min(px, (compShape[2]||512) - 1);
+                    py = Math.min(py, (compShape[1]||348) - 1);
+                } else {
+                    px = Math.min(px, (currentMeta.width||512) - 1);
+                    py = Math.min(py, (currentMeta.height||348) - 1);
+                }
+                document.getElementById('specX').value = px;
+                document.getElementById('specY').value = py;
+                handleSpectrum();
+            });
+            img.style.cursor = 'crosshair';
+        }
+    });
 
     // 拖拽上传
     let uploadArea = document.getElementById('uploadArea');

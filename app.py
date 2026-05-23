@@ -257,6 +257,57 @@ def preview():
     return jsonify(result)
 
 
+@app.route('/spectrum', methods=['POST'])
+def spectrum():
+    """获取指定像素的三条光谱曲线：原始 / 重构 / 压缩后。"""
+    payload = request.get_json()
+    file_id = payload.get('file_id')
+    x = int(payload.get('x', 0))
+    y = int(payload.get('y', 0))
+
+    stored = data_store.get(file_id)
+    if stored is None:
+        return jsonify({'error': '文件会话已过期，请重新上传'}), 400
+
+    meta = stored['meta']
+    H, W = meta['height'], meta['width']
+
+    if x < 0 or x >= W or y < 0 or y >= H:
+        return jsonify({'error': f'坐标 ({x},{y}) 超出图像范围 ({W}x{H})'}), 400
+
+    result: dict = {'x': x, 'y': y}
+
+    # ── 重构光谱 ──
+    recon = stored.get('reconstructed')
+    if recon is not None:
+        recon_B = recon.shape[0]
+        result['recon_bands'] = list(range(1, recon_B + 1))
+        result['recon_spectrum'] = [round(float(v), 6) for v in recon[:, y, x]]
+
+    # ── 压缩后光谱 ──
+    comp_data = stored['compressed_data']  # (k, H, W)
+    comp_k = comp_data.shape[0]
+    method = meta.get('method', '')
+    if method == 'band_selection' and meta.get('selected_indices') is not None:
+        # 波段选择：用原始波段索引作为 x 轴
+        idx = meta['selected_indices'].flatten()
+        result['comp_bands'] = [int(i) + 1 for i in idx]
+    else:
+        # PCA/SVD：用序号
+        result['comp_bands'] = list(range(1, comp_k + 1))
+    result['comp_spectrum'] = [round(float(v), 6) for v in comp_data[:, y, x]]
+
+    # ── 原始光谱 ──
+    orig = stored.get('original')
+    if orig is not None:
+        orig_B = orig.shape[0]
+        result['orig_bands'] = list(range(1, orig_B + 1))
+        result['orig_spectrum'] = [round(float(v), 6) for v in orig[:, y, x]]
+
+    result['method'] = method
+    return jsonify(result)
+
+
 @app.route('/download', methods=['POST'])
 def download_reconstructed():
     """下载重构后的 .mat 文件。"""
