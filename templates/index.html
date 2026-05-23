@@ -182,6 +182,7 @@
     let currentMeta = null;
     let maxBands = 79;
     let spectrumChart = null;
+    let spectrumHidden = {};   // 记录用户隐藏的曲线 {"recon": true, "comp": true}
 
     function updateMaxBands() {
         if (currentMeta) {
@@ -387,7 +388,11 @@
     }
 
     function renderSpectrumChart(d) {
-        if (spectrumChart) { spectrumChart.destroy(); spectrumChart = null; }
+        // 只销毁旧图表，状态已由 onClick 保存在 spectrumHidden 中
+        if (spectrumChart) {
+            spectrumChart.destroy();
+            spectrumChart = null;
+        }
 
         var ctx = document.getElementById('chart-spectrum').getContext('2d');
         var datasets = [];
@@ -396,6 +401,7 @@
         if (d.recon_spectrum && d.recon_bands) {
             datasets.push({
                 label: '重构光谱',
+                _spectrumKey: 'recon',
                 data: d.recon_bands.map(function(b, i) { return {x: b, y: d.recon_spectrum[i]}; }),
                 borderColor: '#3fb950',
                 borderWidth: 2,
@@ -409,6 +415,7 @@
         if (d.comp_spectrum && d.comp_bands) {
             datasets.push({
                 label: '压缩后 (' + d.comp_bands.length + ' 维)',
+                _spectrumKey: 'comp',
                 data: d.comp_bands.map(function(b, i) { return {x: b, y: d.comp_spectrum[i]}; }),
                 backgroundColor: '#f0883e',
                 borderColor: 'rgba(240,136,62,0.4)',
@@ -423,6 +430,7 @@
         if (d.orig_spectrum && d.orig_bands) {
             datasets.push({
                 label: '原始光谱',
+                _spectrumKey: 'orig',
                 data: d.orig_bands.map(function(b, i) { return {x: b, y: d.orig_spectrum[i]}; }),
                 borderColor: '#58a6ff',
                 borderWidth: 2,
@@ -442,7 +450,22 @@
                 animation: false,
                 interaction: { mode: 'nearest', intersect: false },
                 plugins: {
-                    legend: { labels: { color: '#8b949e', font: {size: 11}, usePointStyle: true, pointStyleWidth: 8 } },
+                    legend: {
+                        labels: { color: '#8b949e', font: {size: 11}, usePointStyle: true, pointStyleWidth: 8 },
+                        onClick: function(e, legendItem, legend) {
+                            var index = legendItem.datasetIndex;
+                            var ci = legend.chart;
+                            if (ci.isDatasetVisible(index)) {
+                                ci.hide(index);
+                            } else {
+                                ci.show(index);
+                            }
+                            var key = ci.data.datasets[index]._spectrumKey;
+                            if (key) {
+                                spectrumHidden[key] = !ci.isDatasetVisible(index);
+                            }
+                        }
+                    },
                     tooltip: {
                         callbacks: {
                             title: function(items) { return '波段 ' + items[0].parsed.x; },
@@ -465,6 +488,15 @@
                 }
             }
         });
+
+        // 创建后恢复用户的隐藏状态（legend onClick 已保存到 spectrumHidden）
+        datasets.forEach(function(ds) {
+            if (ds._spectrumKey && spectrumHidden[ds._spectrumKey]) {
+                var idx = spectrumChart.data.datasets.indexOf(ds);
+                if (idx >= 0) spectrumChart.hide(idx);
+            }
+        });
+        spectrumChart.update();
     }
 
     // ── 点击预览图选像素 ──
