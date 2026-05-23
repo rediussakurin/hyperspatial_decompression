@@ -1,0 +1,6 @@
+numpy>=1.21
+scipy>=1.7
+scikit-learn>=1.0
+h5py>=3.0
+flask>=2.0
+Pillow>=9.0

@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>高光谱图像解压反演</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f1923; color: #e0e6ed; min-height: 100vh; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        h1 { font-size: 1.6rem; font-weight: 600; color: #5eead4; margin-bottom: 20px; }
+        h2 { font-size: 1.1rem; color: #94a3b8; margin-bottom: 12px; }
+        .card { background: #1a2733; border: 1px solid #2d3f50; border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+        .row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .col { flex: 1; min-width: 280px; }
+
+        input[type="file"] { display: none; }
+        .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 22px; border: none; border-radius: 8px; font-size: 0.9rem; font-weight: 500; cursor: pointer; transition: all 0.15s; }
+        .btn-primary { background: #14b8a6; color: #0f1923; }
+        .btn-primary:hover { background: #0d9488; }
+        .btn-secondary { background: #334155; color: #cbd5e1; border: 1px solid #475569; }
+        .btn-secondary:hover { background: #475569; }
+        .btn-accent { background: #6366f1; color: #fff; }
+        .btn-accent:hover { background: #4f46e5; }
+        .btn-danger { background: #ef4444; color: #fff; }
+        .btn-danger:hover { background: #dc2626; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .stat { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; background: #0f1923; border-radius: 6px; font-size: 0.85rem; color: #94a3b8; margin: 4px; }
+        .stat strong { color: #5eead4; }
+        .stat-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+        input[type="range"] { width: 100%; accent-color: #14b8a6; }
+        input[type="number"] { background: #0f1923; border: 1px solid #2d3f50; color: #e0e6ed; padding: 6px 10px; border-radius: 6px; width: 70px; font-size: 0.85rem; }
+
+        .preview-row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .preview-box { flex: 1; min-width: 300px; text-align: center; }
+        .preview-box img { max-width: 100%; border-radius: 8px; border: 1px solid #2d3f50; }
+        .preview-box .label { font-size: 0.8rem; color: #64748b; margin-top: 6px; }
+
+        .metrics-row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .metric-card { flex: 1; min-width: 130px; background: #0f1923; border-radius: 8px; padding: 14px; text-align: center; border: 1px solid #2d3f50; }
+        .metric-value { font-size: 1.6rem; font-weight: 700; color: #5eead4; }
+        .metric-label { font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+
+        .progress { height: 4px; background: #2d3f50; border-radius: 2px; overflow: hidden; margin: 10px 0; }
+        .progress-bar { height: 100%; background: #14b8a6; transition: width 0.3s; }
+
+        .error { color: #f87171; font-size: 0.85rem; margin-top: 8px; padding: 8px 12px; background: rgba(239,68,68,0.1); border-radius: 6px; }
+        .success { color: #34d399; font-size: 0.85rem; }
+
+        .file-upload-area { border: 2px dashed #2d3f50; border-radius: 10px; padding: 30px; text-align: center; cursor: pointer; transition: all 0.2s; }
+        .file-upload-area:hover { border-color: #14b8a6; background: rgba(20,184,166,0.05); }
+        .file-upload-area .icon { font-size: 2rem; color: #475569; margin-bottom: 8px; }
+        .file-upload-area .text { color: #64748b; font-size: 0.9rem; }
+        .file-upload-area .filename { color: #5eead4; font-size: 0.85rem; margin-top: 6px; }
+
+        .slider-group { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
+        .slider-group label { width: 24px; text-align: right; font-size: 0.8rem; color: #94a3b8; font-weight: 600; }
+
+        .hidden { display: none; }
+
+        @media (max-width: 768px) {
+            .row, .preview-row, .metrics-row { flex-direction: column; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>高光谱图像解压反演</h1>
+
+    <!-- 步骤1: 上传压缩文件 -->
+    <div class="card">
+        <h2>步骤 1 — 上传压缩文件 (.mat)</h2>
+        <div class="file-upload-area" id="uploadArea" onclick="document.getElementById('fileInput').click()">
+            <div class="icon">&#128194;</div>
+            <div class="text">点击或拖拽上传压缩后的 .mat 文件</div>
+            <div class="filename" id="uploadFilename"></div>
+        </div>
+        <input type="file" id="fileInput" accept=".mat" onchange="handleUpload(this.files[0])">
+        <div id="uploadMeta" class="stat-grid"></div>
+        <div id="uploadError" class="error hidden"></div>
+    </div>
+
+    <!-- 步骤2: 解压 -->
+    <div class="card hidden" id="decompressCard">
+        <h2>步骤 2 — 解压重构</h2>
+        <div class="row" style="align-items:center;">
+            <button class="btn btn-primary" onclick="handleDecompress()" id="decompressBtn">执行解压</button>
+            <span style="font-size:0.8rem;color:#64748b;">波段选择插值方式：</span>
+            <select id="interpSelect" style="background:#0f1923;border:1px solid #2d3f50;color:#e0e6ed;padding:6px 10px;border-radius:6px;">
+                <option value="cubic">三次样条</option>
+                <option value="linear">线性插值</option>
+                <option value="zero">零填充</option>
+            </select>
+        </div>
+        <div id="decompressStatus" class="success hidden"></div>
+        <div id="decompressError" class="error hidden"></div>
+    </div>
+
+    <!-- 步骤3: 预览 -->
+    <div class="card hidden" id="previewCard">
+        <h2>步骤 3 — RGB 伪彩色预览</h2>
+        <div class="row" style="align-items:flex-end;">
+            <div class="slider-group">
+                <label style="color:#f87171;">R</label>
+                <input type="number" id="rBand" value="30" min="0" max="79" onchange="syncSlider('r')">
+                <input type="range" id="rSlider" value="30" min="0" max="79" oninput="syncNumber('r')">
+            </div>
+            <div class="slider-group">
+                <label style="color:#4ade80;">G</label>
+                <input type="number" id="gBand" value="20" min="0" max="79" onchange="syncSlider('g')">
+                <input type="range" id="gSlider" value="20" min="0" max="79" oninput="syncNumber('g')">
+            </div>
+            <div class="slider-group">
+                <label style="color:#60a5fa;">B</label>
+                <input type="number" id="bBand" value="10" min="0" max="79" onchange="syncSlider('b')">
+                <input type="range" id="bSlider" value="10" min="0" max="79" oninput="syncNumber('b')">
+            </div>
+            <button class="btn btn-secondary" onclick="handlePreview()">刷新预览</button>
+        </div>
+        <div class="preview-row" style="margin-top:14px;">
+            <div class="preview-box">
+                <img id="compImg" src="" alt="压缩后数据">
+                <div class="label">压缩后数据 (k 波段)</div>
+            </div>
+            <div class="preview-box">
+                <img id="reconImg" src="" alt="重构数据">
+                <div class="label">重构数据 (B 波段)</div>
+            </div>
+            <div class="preview-box" id="origPreviewBox">
+                <img id="origImg" src="" alt="原始数据">
+                <div class="label">原始数据 (B 波段)</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 步骤4: 对比原始数据 -->
+    <div class="card hidden" id="compareCard">
+        <h2>步骤 4 — 上传原始数据对比</h2>
+        <div class="file-upload-area" onclick="document.getElementById('origFileInput').click()" style="padding:18px;margin-bottom:12px;">
+            <div class="text">点击上传原始 .mat 文件以计算质量指标</div>
+            <div class="filename" id="origFilename"></div>
+        </div>
+        <input type="file" id="origFileInput" accept=".mat" onchange="(function(){document.getElementById('origFilename').textContent=this.files[0]?.name||'';handleCompare();}).call(this)">
+        <div id="metricsArea" class="metrics-row hidden" style="margin-top:14px;"></div>
+        <div id="compareError" class="error hidden"></div>
+    </div>
+
+    <!-- 步骤5: 下载 -->
+    <div class="card hidden" id="downloadCard">
+        <h2>步骤 5 — 下载重构数据</h2>
+        <button class="btn btn-accent" onclick="handleDownload()">下载重构 .mat 文件</button>
+    </div>
+</div>
+
+<script>
+    let currentFileId = null;
+    let currentMeta = null;
+    let maxBands = 79;
+
+    function updateMaxBands() {
+        if (currentMeta) {
+            maxBands = currentMeta.original_bands - 1;
+        }
+        ['r','g','b'].forEach(ch => {
+            document.getElementById(ch+'Slider').max = maxBands;
+            document.getElementById(ch+'Band').max = maxBands;
+        });
+    }
+
+    function syncSlider(ch) {
+        document.getElementById(ch+'Slider').value = document.getElementById(ch+'Band').value;
+    }
+    function syncNumber(ch) {
+        document.getElementById(ch+'Band').value = document.getElementById(ch+'Slider').value;
+    }
+
+    async function handleUpload(file) {
+        if (!file) return;
+        document.getElementById('uploadFilename').textContent = file.name;
+        document.getElementById('uploadError').classList.add('hidden');
+
+        let form = new FormData();
+        form.append('file', file);
+
+        try {
+            let resp = await fetch('/upload', { method: 'POST', body: form });
+            let data = await resp.json();
+            if (data.error) throw new Error(data.error);
+
+            currentFileId = data.file_id;
+            currentMeta = data;
+            updateMaxBands();
+
+            // 显示元数据
+            let html = '';
+            html += `<span class="stat">方法: <strong>${data.method.toUpperCase()}</strong></span>`;
+            html += `<span class="stat">原始波段: <strong>${data.original_bands}</strong></span>`;
+            html += `<span class="stat">压缩波段: <strong>${data.compressed_bands}</strong></span>`;
+            html += `<span class="stat">尺寸: <strong>${data.height} × ${data.width}</strong></span>`;
+            if (data.variance_retained != null) html += `<span class="stat">方差保留: <strong>${(data.variance_retained*100).toFixed(2)}%</strong></span>`;
+            if (data.compression_ratio) html += `<span class="stat">压缩比: <strong>${data.compression_ratio}:1</strong></span>`;
+            document.getElementById('uploadMeta').innerHTML = html;
+
+            // 显示后续卡片
+            document.getElementById('decompressCard').classList.remove('hidden');
+            document.getElementById('previewCard').classList.remove('hidden');
+            document.getElementById('compareCard').classList.remove('hidden');
+            document.getElementById('downloadCard').classList.remove('hidden');
+
+            // 自动解压
+            handleDecompress();
+
+        } catch(e) {
+            document.getElementById('uploadError').textContent = e.message;
+            document.getElementById('uploadError').classList.remove('hidden');
+        }
+    }
+
+    async function handleDecompress() {
+        if (!currentFileId) return;
+        let btn = document.getElementById('decompressBtn');
+        btn.disabled = true;
+        btn.textContent = '解压中...';
+        document.getElementById('decompressError').classList.add('hidden');
+        document.getElementById('decompressStatus').classList.add('hidden');
+
+        try {
+            let interp = document.getElementById('interpSelect').value;
+            let resp = await fetch('/decompress', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({file_id: currentFileId, interp_method: interp})
+            });
+            let data = await resp.json();
+            if (data.error) throw new Error(data.error);
+
+            let s = document.getElementById('decompressStatus');
+            s.textContent = `解压完成！重构形状: [${data.reconstructed_shape.join(', ')}]，值域: [${data.reconstructed_min}, ${data.reconstructed_max}]`;
+            s.classList.remove('hidden');
+
+            // 自动预览
+            handlePreview();
+
+        } catch(e) {
+            document.getElementById('decompressError').textContent = e.message;
+            document.getElementById('decompressError').classList.remove('hidden');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '执行解压';
+        }
+    }
+
+    async function handlePreview() {
+        if (!currentFileId) return;
+        let r = parseInt(document.getElementById('rBand').value) || 0;
+        let g = parseInt(document.getElementById('gBand').value) || 0;
+        let b = parseInt(document.getElementById('bBand').value) || 0;
+
+        try {
+            let resp = await fetch('/preview', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({file_id: currentFileId, r, g, b})
+            });
+            let data = await resp.json();
+            if (data.error) throw new Error(data.error);
+
+            if (data.compressed_rgb) {
+                document.getElementById('compImg').src = data.compressed_rgb;
+            }
+            if (data.reconstructed_rgb) {
+                document.getElementById('reconImg').src = data.reconstructed_rgb;
+            }
+            if (data.original_rgb) {
+                document.getElementById('origImg').src = data.original_rgb;
+                document.getElementById('origPreviewBox').style.display = '';
+            }
+        } catch(e) {
+            console.error(e);
+        }
+    }
+
+    async function handleCompare() {
+        if (!currentFileId) return;
+        let file = document.getElementById('origFileInput').files[0];
+        if (!file) return;
+
+        document.getElementById('compareError').classList.add('hidden');
+        let form = new FormData();
+        form.append('file_id', currentFileId);
+        form.append('orig_file', file);
+
+        try {
+            let resp = await fetch('/compare', { method: 'POST', body: form });
+            let data = await resp.json();
+            if (data.error) throw new Error(data.error);
+
+            let html = '';
+            html += `<div class="metric-card"><div class="metric-value">${data.psnr != null ? data.psnr + ' dB' : '∞'}</div><div class="metric-label">PSNR</div></div>`;
+            html += `<div class="metric-card"><div class="metric-value">${data.rmse.toFixed(4)}</div><div class="metric-label">RMSE</div></div>`;
+            html += `<div class="metric-card"><div class="metric-value">${data.mse.toFixed(4)}</div><div class="metric-label">MSE</div></div>`;
+            html += `<div class="metric-card"><div class="metric-value">${data.psnr_per_band_min}~${data.psnr_per_band_max} dB</div><div class="metric-label">逐波段 PSNR</div></div>`;
+            html += `<div class="metric-card"><div class="metric-value">${data.rmse_per_band_min.toFixed(4)}~${data.rmse_per_band_max.toFixed(4)}</div><div class="metric-label">逐波段 RMSE</div></div>`;
+            document.getElementById('metricsArea').innerHTML = html;
+            document.getElementById('metricsArea').classList.remove('hidden');
+
+            // 刷新预览显示原始图像
+            handlePreview();
+
+        } catch(e) {
+            document.getElementById('compareError').textContent = e.message;
+            document.getElementById('compareError').classList.remove('hidden');
+        }
+    }
+
+    async function handleDownload() {
+        if (!currentFileId) return;
+        try {
+            let resp = await fetch('/download', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({file_id: currentFileId})
+            });
+            if (!resp.ok) throw new Error('下载失败');
+            let blob = await resp.blob();
+            let url = URL.createObjectURL(blob);
+            let a = document.createElement('a');
+            a.href = url;
+            a.download = 'reconstructed.mat';
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch(e) {
+            alert(e.message);
+        }
+    }
+
+    // 拖拽上传
+    let uploadArea = document.getElementById('uploadArea');
+    uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.style.borderColor = '#14b8a6'; });
+    uploadArea.addEventListener('dragleave', e => { uploadArea.style.borderColor = '#2d3f50'; });
+    uploadArea.addEventListener('drop', e => {
+        e.preventDefault();
+        uploadArea.style.borderColor = '#2d3f50';
+        if (e.dataTransfer.files.length) handleUpload(e.dataTransfer.files[0]);
+    });
+</script>
+</body>
+</html>
